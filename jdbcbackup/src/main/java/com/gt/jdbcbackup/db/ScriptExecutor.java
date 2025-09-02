@@ -16,18 +16,21 @@ public class ScriptExecutor {
 
 	String fileName;
 
-	public ScriptExecutor() {
-	}
+	public ScriptExecutor() {}
 
-	public static void runFile(String driverClass, String jdbc, String username, String password, String fileName)
+	public static void runFile(String driverClass, String jdbc, String username, String password,
+			String fileName)
 			throws ClassNotFoundException, SQLException {
-		java.util.logging.Logger.getLogger(MainClass.class.getName()).log(java.util.logging.Level.INFO,
-				"Iniciando backup de " + jdbc);
+		java.util.logging.Logger.getLogger(MainClass.class.getName()).log(
+				java.util.logging.Level.INFO,
+				"Iniciando ejecución en " + jdbc);
 
-		java.util.logging.Logger.getLogger(MainClass.class.getName()).log(java.util.logging.Level.INFO,
+		java.util.logging.Logger.getLogger(MainClass.class.getName()).log(
+				java.util.logging.Level.INFO,
 				"Cargando driver");
 		Class.forName(driverClass);
-		java.util.logging.Logger.getLogger(MainClass.class.getName()).log(java.util.logging.Level.INFO,
+		java.util.logging.Logger.getLogger(MainClass.class.getName()).log(
+				java.util.logging.Level.INFO,
 				"Driver cargado correctamente, conectando");
 
 		try (Connection conn = DriverManager.getConnection(jdbc, username, password)) {
@@ -55,14 +58,15 @@ public class ScriptExecutor {
 			while (sc.hasNextLine()) {
 				line = sc.nextLine();
 
-				if (line.trim().isEmpty() || line.startsWith("--") || line.startsWith("#") || line.equals(";")
+				if (line.trim().isEmpty() || line.startsWith("--") || line.startsWith("#")
+						|| line.equals(";")
 						|| line.equals("//")) {
 					continue;
 				}
 				if (sb.length() > 0) {
 					sb.append("\n");
 				}
-				if(line.endsWith("; --")) {
+				if (line.endsWith("; --")) {
 					sb.append(line.substring(0, line.length() - 3));
 				} else {
 					sb.append(line);
@@ -76,7 +80,8 @@ public class ScriptExecutor {
 
 			line = sb.toString();
 
-			if (!(line.trim().isEmpty() || line.startsWith("--") || line.startsWith("#") || line.equals(";")
+			if (!(line.trim().isEmpty() || line.startsWith("--") || line.startsWith("#")
+					|| line.equals(";")
 					|| line.equals("//"))) {
 				runStatement(line);
 			}
