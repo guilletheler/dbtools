@@ -61,45 +61,47 @@ public class JdbcMetaDecoderTest {
 
                 StringBuilder sb = new StringBuilder();
                 for (Table table : database.getTables()) {
-                    DialectSyntaxHelper.addTableCreationScript(sb, table, SqlDialect.POSTGRES);
+                    DialectSyntaxHelper.addTableCreationScript(sb, table, SqlDialect.POSTGRE);
                 }
                 for (Table table : database.getTables()) {
-                    DialectSyntaxHelper.addIndexesDef(sb, table, SqlDialect.POSTGRES);
+                    DialectSyntaxHelper.addIndexesDef(sb, table, SqlDialect.POSTGRE);
                 }
                 for (Table table : database.getTables()) {
-                    DialectSyntaxHelper.addForeignKeysDef(sb, table, SqlDialect.POSTGRES);
+                    DialectSyntaxHelper.addForeignKeysDef(sb, table, SqlDialect.POSTGRE);
                 }
 
                 System.out.println(sb.toString());
 
                 // for (Table table : database.getTables()) {
-                //     System.out.println(table.getSchema() + "." + table.getNombre());
+                // System.out.println(table.getSchema() + "." + table.getNombre());
 
-                //     for (Column col : table.getColumns()) {
-                //         System.out.println("\t" + col.toString());
-                //     }
-                //     System.out.println("\tpk: " + table.getPrimaryKey().getColumns().stream().map(col -> col.getName())
-                //             .collect(Collectors.joining(", ")));
+                // for (Column col : table.getColumns()) {
+                // System.out.println("\t" + col.toString());
+                // }
+                // System.out.println("\tpk: " + table.getPrimaryKey().getColumns().stream().map(col
+                // -> col.getName())
+                // .collect(Collectors.joining(", ")));
 
-                //     if (!table.getIndexes().isEmpty()) {
-                //         System.out.println("indices");
-                //         for (Index idx : table.getIndexes()) {
-                //             System.out.println("\t" + idx.toString() + ":" + idx.getColumns().stream()
-                //                     .map(col -> col.getName()).collect(Collectors.joining(", ")));
+                // if (!table.getIndexes().isEmpty()) {
+                // System.out.println("indices");
+                // for (Index idx : table.getIndexes()) {
+                // System.out.println("\t" + idx.toString() + ":" + idx.getColumns().stream()
+                // .map(col -> col.getName()).collect(Collectors.joining(", ")));
 
-                //         }
-                //     }
-                //     if (!table.getForeignKeys().isEmpty()) {
-                //         System.out.println("fk");
-                //         for (ForeignKey fk : table.getForeignKeys()) {
-                //             System.out.println("\t" + fk.getName());
-                //             System.out.println("\tfrom: " + fk.getColumns().stream()
-                //             .map(col -> col.getName()).collect(Collectors.joining(", ")));
-                //             System.out.println("\tto: " + fk.getRefTable().getNombre() + ": " + fk.getRefColumns().stream()
-                //             .map(col -> col.getName()).collect(Collectors.joining(", ")));
+                // }
+                // }
+                // if (!table.getForeignKeys().isEmpty()) {
+                // System.out.println("fk");
+                // for (ForeignKey fk : table.getForeignKeys()) {
+                // System.out.println("\t" + fk.getName());
+                // System.out.println("\tfrom: " + fk.getColumns().stream()
+                // .map(col -> col.getName()).collect(Collectors.joining(", ")));
+                // System.out.println("\tto: " + fk.getRefTable().getNombre() + ": " +
+                // fk.getRefColumns().stream()
+                // .map(col -> col.getName()).collect(Collectors.joining(", ")));
 
-                //         }
-                //     }
+                // }
+                // }
                 // }
 
             } catch (Exception ex) {

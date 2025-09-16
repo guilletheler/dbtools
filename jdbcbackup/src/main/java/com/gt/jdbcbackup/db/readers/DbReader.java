@@ -2,7 +2,7 @@
  * To change this license header, choose License Headers in Project Properties. To change this
  * template file, choose Tools | Templates and open the template in the editor.
  */
-package com.gt.jdbcbackup.db;
+package com.gt.jdbcbackup.db.readers;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -19,74 +19,86 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.gt.jdbcbackup.db.ConnectionHelper;
+import com.gt.jdbcbackup.db.JdbcBackupException;
+import com.gt.jdbcbackup.db.writers.JdbcBackupWriter;
 import com.gt.jdbcutils.components.SqlDialect;
 
-public class Backup implements Runnable {
+public class DbReader implements Runnable {
 
-	Connection sourceConn;
+	private static final Logger LOG = LoggerFactory.getLogger(DbReader.class);
 
-	SqlStatementProcessor statementProcessor;
+	private Connection conn;
+	private SqlDialect readerSqlDialect;
 
-	private boolean ddl = false;
 
+	private boolean generateDdl = false;
 	private boolean dropTable = false;
 
-	private SqlDialect sourceSqlDialect;
+	private JdbcBackupWriter writer;
+	private SqlDialect writerSqlDialect;
+	private String databaseName;
+	private boolean lowerNames = false;
 
-	private SqlDialect destSqlDialect;
+	public DbReader() {}
 
-	private String destDatabaseName;
-
-	public Backup() {}
-
-	public Backup(boolean ddl, boolean dropTable, String destDatabaseName, Connection conn,
-			SqlStatementProcessor statementProcessor) {
-		this(ddl, dropTable, destDatabaseName,
-				(SqlDialect) null,
-				(SqlDialect) null, conn,
-				statementProcessor);
+	public DbReader(Connection conn, boolean generateDdl, boolean lowerNames, boolean dropTable,
+			String databaseName,
+			JdbcBackupWriter writer) throws JdbcBackupException {
+		this(conn, generateDdl, lowerNames, dropTable, databaseName,
+				(SqlDialect) null, writer);
 	}
 
-	public Backup(boolean ddl, boolean dropTable, String destDatabaseName,
-			String destSqlDialect, Connection conn,
-			SqlStatementProcessor statementProcessor) {
-		this(ddl, dropTable, destDatabaseName, null,
-				SqlDialect.find(destSqlDialect), conn,
-				statementProcessor);
+	public DbReader(Connection conn, boolean ddl, boolean lowerNames, boolean dropTable,
+			String databaseName,
+			String writerSqlDialect, JdbcBackupWriter writer) throws JdbcBackupException {
+		this(conn, ddl, lowerNames, dropTable, databaseName, SqlDialect.fromName(writerSqlDialect),
+				writer);
 	}
 
-	public Backup(boolean ddl, boolean dropTable, String destDatabaseName,
-			SqlDialect sourceSqlDialect, SqlDialect destSqlDialect, Connection conn,
-			SqlStatementProcessor statementProcessor) {
+	public DbReader(Connection conn, boolean generateDdl,
+			boolean lowerNames, boolean dropTable,
+			String databaseName, SqlDialect writerSqlDialect, JdbcBackupWriter writer)
+			throws JdbcBackupException {
 
-		this.sourceConn = conn;
-		this.ddl = ddl;
+		this.conn = conn;
+		this.generateDdl = generateDdl;
 		this.dropTable = dropTable;
-		this.destDatabaseName = destDatabaseName;
-		this.sourceSqlDialect = sourceSqlDialect;
-		this.destSqlDialect = destSqlDialect;
+		this.databaseName = databaseName;
+		this.writerSqlDialect = writerSqlDialect;
+		this.lowerNames = true;
 
-		if (sourceSqlDialect == null) {
-			sourceSqlDialect = SqlDialect.find(sourceConn.getClass().getName());
+		readerSqlDialect = SqlDialect.fromConnection(conn.getClass().getName());
+
+		if (readerSqlDialect == null) {
+			throw new JdbcBackupException(
+					"No se puede determinar el dialecto de la base de datos " + conn
+							.getClass().getName());
 		}
 
-		this.statementProcessor = statementProcessor;
+		this.writer = writer;
+
+		if (databaseName == null) {
+			this.databaseName = ConnectionHelper.getDbName(conn);
+		}
+
+		if (writerSqlDialect == null) {
+			this.writerSqlDialect = readerSqlDialect;
+		}
 	}
 
 	@Override
 	public void run() {
 
-		Logger.getLogger(Backup.class.getName()).log(Level.INFO,
-				"Ejecutando backup");
+		LOG.info("Ejecutando backup");
 
 		try {
 			createTablesScript();
 
-			if (!ddl) {
+			if (!generateDdl) {
 				createInsertsScript();
 			}
 
@@ -96,23 +108,22 @@ public class Backup implements Runnable {
 
 			createAutoIncNextValues();
 
-			Logger.getLogger(Backup.class.getName()).log(Level.INFO,
-					"Backup finalizado correctamente");
+			LOG.info("Lectura de DB de origen finalizada");
 
 		} catch (SQLException ex) {
-			Logger.getLogger(Backup.class.getName()).log(Level.SEVERE, "Error en backup", ex);
+			LOG.error("Error en backup", ex);
 		}
 	}
 
 	private void createIndexesScript() throws SQLException {
-		write("-- CREATE INDEX " + this.sourceConn.getCatalog() + ";\n\n");
+		write("-- CREATE INDEX " + this.conn.getCatalog() + ";\n\n");
 
 		try (ResultSet rs =
-				this.sourceConn.getMetaData().getTables(this.sourceConn.getCatalog(), null, "%",
+				this.conn.getMetaData().getTables(this.conn.getCatalog(), null, "%",
 						new String[] {"TABLE"})) {
 
 			while (rs.next()) {
-				createIndexScript(this.sourceConn.getMetaData().getIndexInfo(null,
+				createIndexScript(this.conn.getMetaData().getIndexInfo(null,
 						rs.getString("TABLE_SCHEM"),
 						rs.getString("TABLE_NAME"), false, false));
 
@@ -126,6 +137,12 @@ public class Backup implements Runnable {
 
 		String table = null;
 
+		rs.next();
+		table = this.formatDestTableName(rs.getString("TABLE_SCHEM"),
+				rs.getString("TABLE_NAME"));
+
+		rs.beforeFirst();
+
 		while (rs.next()) {
 
 			if (rs.getString("INDEX_NAME") == null || rs.getString("INDEX_NAME").equals("null")) {
@@ -136,23 +153,15 @@ public class Backup implements Runnable {
 				continue;
 			}
 
-			switch (getSourceSqlDialect()) {
+			switch (readerSqlDialect) {
 				case HSQL:
 					if (rs.getString("INDEX_NAME").startsWith("SYS_IDX_SYS_PK_")
 							|| rs.getString("INDEX_NAME").startsWith("SYS_IDX_FK")) {
 						continue;
 					}
 					break;
-				case MYSQL:
-				case SQLSERVER:
-				case POSTGRES:
-				case H2:
 				default:
-			}
-
-			if (table == null) {
-				table = this.formatDestTableName(rs.getString("TABLE_SCHEM"),
-						rs.getString("TABLE_NAME"));
+					break;
 			}
 
 			if (indexDef.containsKey(rs.getString("INDEX_NAME"))) {
@@ -174,7 +183,7 @@ public class Backup implements Runnable {
 				indexDef.put(rs.getString("INDEX_NAME"), idx);
 			}
 
-			Logger.getLogger(getClass().getName()).log(Level.INFO,
+			LOG.debug(
 					"indice para " + rs.getString("TABLE_SCHEM") + "." + rs.getString("TABLE_NAME")
 							+ " "
 							+ rs.getBoolean("NON_UNIQUE") + " " + rs.getString("INDEX_QUALIFIER")
@@ -198,20 +207,20 @@ public class Backup implements Runnable {
 
 	private void createFKsScript() throws SQLException {
 
-		write("-- CREATE FK " + this.sourceConn.getCatalog() + ";\n\n");
+		write("-- CREATE FK " + this.conn.getCatalog() + ";\n\n");
 
 		try (ResultSet rs =
-				this.sourceConn.getMetaData().getTables(this.sourceConn.getCatalog(), null, "%",
+				this.conn.getMetaData().getTables(this.conn.getCatalog(), null, "%",
 						new String[] {"TABLE"})) {
 			while (rs.next()) {
-				getFkScript(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_NAME"));
+				writeFks(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_NAME"));
 			}
 		}
 	}
 
 	private void createInsertsScript() throws SQLException {
 		try (ResultSet rs =
-				this.sourceConn.getMetaData().getTables(this.sourceConn.getCatalog(), null, "%",
+				this.conn.getMetaData().getTables(this.conn.getCatalog(), null, "%",
 						new String[] {"TABLE"})) {
 
 			while (rs.next()) {
@@ -224,34 +233,37 @@ public class Backup implements Runnable {
 	}
 
 	private void createTablesScript() throws SQLException {
-		write("-- CREATE DATABASE " + getDestDatabaseName() + ";\n");
+		write("-- CREATE DATABASE " + databaseName + ";\n");
 
-		if (getDestSqlDialect() == SqlDialect.SQLSERVER
-				|| getDestSqlDialect() == SqlDialect.MYSQL) {
-			write("-- USE " + getDestDatabaseName() + ";\n\n");
+		switch (writerSqlDialect) {
+			case SQLSERVER:
+			case MYSQL:
+			case MARIADB:
+				write("-- USE " + databaseName + ";\n\n");
+				break;
+			default:
+				break;
 		}
 
 		write("\n");
 
 		try (ResultSet rs =
-				this.sourceConn.getMetaData().getTables(this.sourceConn.getCatalog(), null, "%",
+				this.conn.getMetaData().getTables(this.conn.getCatalog(), null, "%",
 						new String[] {"TABLE"})) {
 			while (rs.next()) {
 				createTableScript(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_NAME"));
 			}
+		} catch (Exception ex) {
+			LOG.error("No se puede obtener el nombre de las tablas", ex);
 		}
 		write("\n\n");
 	}
 
-	private String getDestDatabaseName() throws SQLException {
-		return Optional.ofNullable(this.destDatabaseName).orElse(this.sourceConn.getCatalog());
-	}
-
 	private void createAutoIncNextValues() throws SQLException {
-		write("-- CREATE AUTO INCREMENT NEXT VALUES " + this.sourceConn.getCatalog() + ";\n\n");
+		write("-- CREATE AUTO INCREMENT NEXT VALUES " + this.conn.getCatalog() + ";\n\n");
 
 		try (ResultSet rs =
-				this.sourceConn.getMetaData().getTables(this.sourceConn.getCatalog(), null, "%",
+				this.conn.getMetaData().getTables(this.conn.getCatalog(), null, "%",
 						new String[] {"TABLE"})) {
 			while (rs.next()) {
 				createAutoIncNextValue(rs.getString("TABLE_SCHEM"), rs.getString("TABLE_NAME"));
@@ -261,26 +273,22 @@ public class Backup implements Runnable {
 	}
 
 	private void enableIdentityInsert(String schemaName, String tableName) throws SQLException {
-		Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-				"Generando auto inc next value de tabla " + schemaName + "." + tableName);
+		LOG.debug("Generando auto inc next value de tabla " + schemaName + "." + tableName);
 
-		DatabaseMetaData metaData = this.sourceConn.getMetaData();
+		DatabaseMetaData metaData = this.conn.getMetaData();
 
 		try (ResultSet rs =
-				metaData.getColumns(this.sourceConn.getCatalog(), schemaName, tableName, "%")) {
+				metaData.getColumns(this.conn.getCatalog(), schemaName, tableName, "%")) {
 			while (rs.next()) {
 				if ((rs.getString("IS_AUTOINCREMENT") != null)
 						&& (rs.getString("IS_AUTOINCREMENT").equalsIgnoreCase("yes"))) {
-					switch (getDestSqlDialect()) {
-						case MYSQL:
-						case HSQL:
-						case POSTGRES:
-						case H2:
-							break;
+					switch (writerSqlDialect) {
 						case SQLSERVER:
 							write("\n\nSET IDENTITY_INSERT ");
 							write(formatDestTableName(schemaName, tableName));
 							write(" ON; --\n");
+							break;
+						default:
 							break;
 					}
 				}
@@ -289,26 +297,22 @@ public class Backup implements Runnable {
 	}
 
 	private void disableIdentityInsert(String schemaName, String tableName) throws SQLException {
-		Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-				"Generando auto inc next value de tabla " + schemaName + "." + tableName);
+		LOG.debug("Generando auto inc next value de tabla " + schemaName + "." + tableName);
 
-		DatabaseMetaData metaData = this.sourceConn.getMetaData();
+		DatabaseMetaData metaData = this.conn.getMetaData();
 
 		try (ResultSet rs =
-				metaData.getColumns(this.sourceConn.getCatalog(), schemaName, tableName, "%")) {
+				metaData.getColumns(this.conn.getCatalog(), schemaName, tableName, "%")) {
 			while (rs.next()) {
 				if ((rs.getString("IS_AUTOINCREMENT") != null)
 						&& (rs.getString("IS_AUTOINCREMENT").equalsIgnoreCase("yes"))) {
-					switch (getDestSqlDialect()) {
-						case MYSQL:
-						case HSQL:
-						case POSTGRES:
-						case H2:
-							break;
+					switch (writerSqlDialect) {
 						case SQLSERVER:
 							write("\nSET IDENTITY_INSERT ");
 							write(formatDestTableName(schemaName, tableName));
 							write(" OFF;\n\n");
+							break;
+						default:
 							break;
 					}
 				}
@@ -317,20 +321,20 @@ public class Backup implements Runnable {
 	}
 
 	private void createAutoIncNextValue(String schemaName, String tableName) throws SQLException {
-		Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-				"Generando auto inc next value de tabla " + schemaName + "." + tableName);
+		LOG.debug("Generando auto inc next value de tabla " + schemaName + "." + tableName);
 
-		DatabaseMetaData metaData = this.sourceConn.getMetaData();
+		DatabaseMetaData metaData = this.conn.getMetaData();
 
 		try (ResultSet rs =
-				metaData.getColumns(this.sourceConn.getCatalog(), schemaName, tableName, "%")) {
+				metaData.getColumns(this.conn.getCatalog(), schemaName, tableName, "%")) {
 			while (rs.next()) {
 				if ((rs.getString("IS_AUTOINCREMENT") != null)
 						&& (rs.getString("IS_AUTOINCREMENT").equalsIgnoreCase("yes"))) {
 					Long nextValue =
 							getNextValue(schemaName, tableName, rs.getString("COLUMN_NAME"));
 
-					switch (getDestSqlDialect()) {
+					switch (writerSqlDialect) {
+						case MARIADB:
 						case MYSQL:
 							write("ALTER TABLE " + formatDestTableName(schemaName, tableName)
 									+ " AUTO_INCREMENT = " + nextValue
@@ -346,7 +350,7 @@ public class Backup implements Runnable {
 									+ ";\n\n");
 							break;
 						case H2:
-						case POSTGRES:
+						case POSTGRE:
 							write("SELECT setval(pg_get_serial_sequence('"
 									+ formatDestTableName(schemaName, tableName) + "', '"
 									+ rs.getString("COLUMN_NAME") + "'), coalesce(max("
@@ -375,11 +379,10 @@ public class Backup implements Runnable {
 
 		Long ret = 1L;
 
-		try (PreparedStatement stmt = this.getSourceConn().prepareStatement(sqlCmd);
+		try (PreparedStatement stmt = conn.prepareStatement(sqlCmd);
 				ResultSet rs = stmt.executeQuery()) {
 
 			rs.next();
-
 			ret = rs.getLong(1);
 		}
 
@@ -387,8 +390,7 @@ public class Backup implements Runnable {
 	}
 
 	private void createTableScript(String schemaName, String tableName) throws SQLException {
-		Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-				"Generando script create de tabla " + schemaName + "." + tableName);
+		LOG.debug("Generando script create de tabla " + schemaName + "." + tableName);
 
 		if (!dropTable) {
 			write("-- ");
@@ -396,9 +398,10 @@ public class Backup implements Runnable {
 
 		write("DROP TABLE ");
 
-		switch (getDestSqlDialect()) {
+		switch (writerSqlDialect) {
+			case MARIADB:
 			case MYSQL:
-			case POSTGRES:
+			case POSTGRE:
 			case H2:
 			case SQLSERVER:
 				write("IF EXISTS ");
@@ -411,10 +414,10 @@ public class Backup implements Runnable {
 		write("CREATE TABLE ");
 		write(formatDestTableName(schemaName, tableName));
 		write(" (\n");
-		DatabaseMetaData metaData = this.sourceConn.getMetaData();
+		DatabaseMetaData metaData = this.conn.getMetaData();
 
 		try (ResultSet rs =
-				metaData.getColumns(this.sourceConn.getCatalog(), schemaName, tableName, "%")) {
+				metaData.getColumns(this.conn.getCatalog(), schemaName, tableName, "%")) {
 
 			boolean first = true;
 
@@ -432,7 +435,6 @@ public class Backup implements Runnable {
 
 				esAutoInc = false;
 
-
 				if (first) {
 					first = false;
 				} else {
@@ -443,101 +445,12 @@ public class Backup implements Runnable {
 				write(formatDstName(rs.getString("COLUMN_NAME")));
 
 				write(" ");
-				if ((tieneIsAutoinc) && (rs.getString("IS_AUTOINCREMENT") != null)
-						&& (rs.getString("IS_AUTOINCREMENT").equalsIgnoreCase("yes"))) {
+				if (isAutoInc(rs, tieneIsAutoinc)) {
 					esAutoInc = true;
 
-					switch (getDestSqlDialect()) {
-						case SQLSERVER:
-							write(rs.getString("TYPE_NAME").toUpperCase());
-							write(" IDENTITY(1, 1)");
-							break;
-						case H2:
-						case POSTGRES:
-							write("SERIAL");
-							break;
-						case HSQL:
-							write(rs.getString("TYPE_NAME"));
-							write(" IDENTITY");
-							break;
-						case MYSQL:
-							write(rs.getString("TYPE_NAME"));
-							write(" AUTO_INCREMENT");
-							break;
-						default:
-							Logger.getLogger(getClass().getName()).log(Level.INFO,
-									"no se encuentra script para autoincrement de columna "
-											+ rs.getString("COLUMN_NAME")
-											+ " driver " + getSourceConn().getClass().getName());
-							write(rs.getString("TYPE_NAME"));
-							write("(");
-							write(rs.getInt("COLUMN_SIZE") + "");
-							write(")");
-					}
+					autoIncColumnDdl(rs);
 				} else {
-					String tipoSQL = rs.getString("TYPE_NAME").toUpperCase();
-
-					if (tipoSQL.equals("BOOLEAN") || tipoSQL.equals("BIT")) {
-						switch (getDestSqlDialect()) {
-							case HSQL:
-							case MYSQL:
-							case H2:
-							case POSTGRES:
-								break;
-							case SQLSERVER:
-								tipoSQL = "BIT";
-								break;
-						}
-
-					} else if (tipoSQL.equals("TIMESTAMP")) {
-						switch (getDestSqlDialect()) {
-							case HSQL:
-							case MYSQL:
-							case H2:
-							case POSTGRES:
-								break;
-							case SQLSERVER:
-								tipoSQL = "DATETIME";
-								break;
-						}
-					} else if (tipoSQL.equals("CLOB")) {
-						tipoSQL = "TEXT";
-					} else if (tipoSQL.equals("VARBINARY") || tipoSQL.equals("BLOB")) {
-						switch (getDestSqlDialect()) {
-							case HSQL:
-								tipoSQL = "BLOB";
-								break;
-							case MYSQL:
-								if (rs.getInt("COLUMN_SIZE") < 256) {
-									tipoSQL = "TINYBLOB";
-								} else if (rs.getInt("COLUMN_SIZE") < 65536) {
-									tipoSQL = "BLOB";
-								} else if (rs.getInt("COLUMN_SIZE") < 16777216) {
-									tipoSQL = "MEDIUMBLOB";
-								} else {
-									tipoSQL = "LONGBLOB";
-								}
-								break;
-							case H2:
-							case POSTGRES:
-							case SQLSERVER:
-							default:
-								tipoSQL = "BYTEA";
-								break;
-						}
-					} else if (tipoSQL.equals("DOUBLE")) {
-						tipoSQL = "DOUBLE PRECISION";
-					} else if (tipoSQL.equals("VARCHAR") && rs.getInt("COLUMN_SIZE") > 1000) {
-						switch (getDestSqlDialect()) {
-							case HSQL:
-								break;
-							case MYSQL:
-							case H2:
-							case POSTGRES:
-							case SQLSERVER:
-								tipoSQL = "TEXT";
-						}
-					}
+					String tipoSQL = getTipoSQL(rs);
 
 					write(tipoSQL);
 
@@ -555,52 +468,19 @@ public class Backup implements Runnable {
 
 				}
 
-				switch (getDestSqlDialect()) {
-					case HSQL:
-						if ((rs.getString("COLUMN_DEF") != null)
-								&& (!rs.getString("COLUMN_DEF").isEmpty())) {
-							write(" DEFAULT '");
-							write(rs.getString("COLUMN_DEF"));
-							write("'");
-						}
-						if (rs.getInt("NULLABLE") == 0) {
-							write(" NOT NULL");
-						}
-						break;
-					case POSTGRES:
-					case H2:
-					case SQLSERVER:
-					case MYSQL:
-					default:
-						if (rs.getInt("NULLABLE") == 0) {
-							if (!(getDestSqlDialect() == SqlDialect.SQLSERVER && esAutoInc)) {
-								write(" NOT NULL");
-							}
-						}
-						if ((rs.getString("COLUMN_DEF") != null)
-								&& (!rs.getString("COLUMN_DEF").isEmpty())) {
-
-							String defVal = rs.getString("COLUMN_DEF");
-
-							if (rs.getString("TYPE_NAME").equalsIgnoreCase("TEXT")
-									|| rs.getString("TYPE_NAME").equalsIgnoreCase("VARCHAR")) {
-								if (!defVal.startsWith("'")) {
-									defVal = "'" + defVal;
-								}
-								if (!defVal.endsWith("'")) {
-									defVal = defVal + "'";
-								}
-							}
-
-							write(" DEFAULT ");
-							write(defVal);
-						}
-						break;
-				}
+				columnDefaultValueDdl(rs, esAutoInc);
 			}
 		}
+
+		tablePksDdl(schemaName, tableName, metaData);
+
+		write(");\n\n");
+	}
+
+	private void tablePksDdl(String schemaName, String tableName, DatabaseMetaData metaData)
+			throws SQLException {
 		try (ResultSet rs =
-				metaData.getPrimaryKeys(this.sourceConn.getCatalog(), schemaName, tableName)) {
+				metaData.getPrimaryKeys(this.conn.getCatalog(), schemaName, tableName)) {
 
 			boolean first = true;
 			while (rs.next()) {
@@ -618,17 +498,150 @@ public class Backup implements Runnable {
 				write(")\n");
 			}
 		}
-
-		write(");\n\n");
 	}
 
-	private void getFkScript(String schemaName, String tableName) throws SQLException {
-		Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-				"Generando script FK de tabla " + formatDestTableName(schemaName, tableName));
+	private void columnDefaultValueDdl(ResultSet rs, boolean esAutoInc) throws SQLException {
+		switch (writerSqlDialect) {
+			case HSQL:
+				if ((rs.getString("COLUMN_DEF") != null)
+						&& (!rs.getString("COLUMN_DEF").isEmpty())) {
+					write(" DEFAULT '");
+					write(rs.getString("COLUMN_DEF"));
+					write("'");
 
-		DatabaseMetaData metaData = this.sourceConn.getMetaData();
+				}
+				if (rs.getInt("NULLABLE") == 0) {
+					write(" NOT NULL");
+				}
+				break;
+			default:
+				if (rs.getInt("NULLABLE") == 0) {
+					if (!(writerSqlDialect == SqlDialect.SQLSERVER && esAutoInc)) {
+						write(" NOT NULL");
+					}
+				}
+				if ((rs.getString("COLUMN_DEF") != null)
+						&& (!rs.getString("COLUMN_DEF").isEmpty())) {
+
+					String defVal = rs.getString("COLUMN_DEF");
+
+					if (rs.getString("TYPE_NAME").equalsIgnoreCase("TEXT")
+							|| rs.getString("TYPE_NAME").equalsIgnoreCase("VARCHAR")) {
+						if (!defVal.startsWith("'")) {
+							defVal = "'" + defVal;
+						}
+						if (!defVal.endsWith("'")) {
+							defVal = defVal + "'";
+
+						}
+					}
+
+					write(" DEFAULT ");
+					write(defVal);
+				}
+				break;
+		}
+	}
+
+	private String getTipoSQL(ResultSet rs) throws SQLException {
+		String tipoSQL = rs.getString("TYPE_NAME").toUpperCase();
+
+		if (tipoSQL.equals("BOOLEAN") || tipoSQL.equals("BIT")) {
+			switch (writerSqlDialect) {
+				case SQLSERVER:
+					tipoSQL = "BIT";
+					break;
+				default:
+					break;
+			}
+
+		} else if (tipoSQL.equals("TIMESTAMP")) {
+			switch (writerSqlDialect) {
+				case SQLSERVER:
+					tipoSQL = "DATETIME";
+					break;
+				default:
+					break;
+			}
+		} else if (tipoSQL.equals("CLOB")) {
+			tipoSQL = "TEXT";
+		} else if (tipoSQL.equals("VARBINARY") || tipoSQL.equals("BLOB")) {
+			switch (writerSqlDialect) {
+				case HSQL:
+					tipoSQL = "BLOB";
+					break;
+				case MARIADB:
+				case MYSQL:
+					if (rs.getInt("COLUMN_SIZE") < 256) {
+						tipoSQL = "TINYBLOB";
+					} else if (rs.getInt("COLUMN_SIZE") < 65536) {
+						tipoSQL = "BLOB";
+					} else if (rs.getInt("COLUMN_SIZE") < 16777216) {
+						tipoSQL = "MEDIUMBLOB";
+					} else {
+						tipoSQL = "LONGBLOB";
+					}
+					break;
+				default:
+					tipoSQL = "BYTEA";
+					break;
+			}
+		} else if (tipoSQL.equals("DOUBLE")) {
+			tipoSQL = "DOUBLE PRECISION";
+		} else if (tipoSQL.equals("VARCHAR") && rs.getInt("COLUMN_SIZE") > 1000) {
+			switch (writerSqlDialect) {
+				case HSQL:
+					break;
+				default:
+					tipoSQL = "TEXT";
+					break;
+
+			}
+		}
+		return tipoSQL;
+	}
+
+	private void autoIncColumnDdl(ResultSet rs) throws SQLException {
+		switch (writerSqlDialect) {
+			case SQLSERVER:
+				write(rs.getString("TYPE_NAME").toUpperCase());
+				write(" IDENTITY(1, 1)");
+				break;
+			case H2:
+			case POSTGRE:
+				write("SERIAL");
+				break;
+			case HSQL:
+				write(rs.getString("TYPE_NAME"));
+				write(" IDENTITY");
+				break;
+			case MARIADB:
+			case MYSQL:
+				write(rs.getString("TYPE_NAME"));
+				write(" AUTO_INCREMENT");
+				break;
+			default:
+				LOG.info("no se encuentra script para autoincrement de columna "
+						+ rs.getString("COLUMN_NAME")
+						+ " driver " + conn.getClass().getName());
+				write(rs.getString("TYPE_NAME"));
+				write("(");
+				write(rs.getInt("COLUMN_SIZE") + "");
+				write(")");
+		}
+	}
+
+	private boolean isAutoInc(ResultSet rs, boolean tieneIsAutoinc) throws SQLException {
+		return (tieneIsAutoinc) && (rs.getString("IS_AUTOINCREMENT") != null)
+				&& (rs.getString("IS_AUTOINCREMENT").equalsIgnoreCase("yes"));
+	}
+
+	private void writeFks(String schemaName, String tableName) throws SQLException {
+		LOG.debug("Generando script FK de tabla " + formatDestTableName(schemaName, tableName));
+
+		DatabaseMetaData metaData = this.conn.getMetaData();
 		try (ResultSet rs =
-				metaData.getImportedKeys(this.sourceConn.getCatalog(), schemaName, tableName)) {
+				metaData.getImportedKeys(this.conn.getCatalog(), schemaName, tableName)) {
 
 			Map<String, String> fkTableFrom = new HashMap<String, String>();
 			Map<String, String> fkTableTo = new HashMap<String, String>();
@@ -659,27 +672,32 @@ public class Backup implements Runnable {
 								+ formatDstName(rs.getString("PKCOLUMN_NAME")));
 			}
 			for (String kfk : fkTableFrom.keySet()) {
-				write("ALTER TABLE ");
-				write((String) fkTableFrom.get(kfk));
-				write("\n\tADD CONSTRAINT ");
-				write(formatDstName(kfk));
-				write("\n\tFOREIGN KEY (");
-				write((String) fkColumnFrom.get(kfk));
-				write(") ");
-				write("\n\tREFERENCES ");
-				write((String) fkTableTo.get(kfk));
-				write("(");
-				write((String) fkColumnTo.get(kfk));
-				write(");\n\n");
+				writeFk(fkTableFrom, fkTableTo, fkColumnFrom, fkColumnTo, kfk);
 			}
 		}
+	}
+
+	private void writeFk(Map<String, String> fkTableFrom, Map<String, String> fkTableTo,
+			Map<String, String> fkColumnFrom, Map<String, String> fkColumnTo, String kfk) {
+		write("ALTER TABLE ");
+		write((String) fkTableFrom.get(kfk));
+		write("\n\tADD CONSTRAINT ");
+		write(formatDstName(kfk));
+		write("\n\tFOREIGN KEY (");
+		write((String) fkColumnFrom.get(kfk));
+		write(") ");
+		write("\n\tREFERENCES ");
+		write((String) fkTableTo.get(kfk));
+		write("(");
+		write((String) fkColumnTo.get(kfk));
+		write(");\n\n");
 	}
 
 	private List<String> getTableColumns(String schemaName, String tableName) throws SQLException {
 		List<String> ret = new ArrayList<String>();
 
 		try (ResultSet rs =
-				this.sourceConn.getMetaData().getColumns(this.sourceConn.getCatalog(), schemaName,
+				this.conn.getMetaData().getColumns(this.conn.getCatalog(), schemaName,
 						tableName, "%")) {
 			while (rs.next()) {
 				ret.add(rs.getString("COLUMN_NAME"));
@@ -692,9 +710,9 @@ public class Backup implements Runnable {
 
 		int pos = 0;
 
+		List<String> lstCol = getTableColumns(schemaName, tableName);
 		String sourceColumns = "";
 		String columns = "";
-		List<String> lstCol = getTableColumns(schemaName, tableName);
 
 		boolean firstCol = true;
 		for (String col : lstCol) {
@@ -708,29 +726,28 @@ public class Backup implements Runnable {
 			sourceColumns = sourceColumns + formatSrcName(col);
 			columns = columns + formatDstName(col);
 		}
-		Statement stmt = this.sourceConn.createStatement(ResultSet.TYPE_FORWARD_ONLY,
-				ResultSet.CONCUR_READ_ONLY);
-		stmt.setFetchSize(100);
-
-		ResultSet rs = stmt
-				.executeQuery("SELECT COUNT(*) AS cant FROM "
-						+ formatSourceTableName(schemaName, tableName));
-
-		Long total = -1L;
-		Long cur = 0L;
 
 		int cantRow = 100;
 		if (lstCol.size() > 0) {
 			cantRow = 50000 / Double.valueOf(Math.pow(lstCol.size(), 3.0D)).intValue();
 		}
 		if (cantRow < 100) {
-			Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-					"cantidad de registros muy pequeña " + cantRow + ", cambiando a 100");
+			LOG.debug("cantidad de registros muy pequeña " + cantRow + ", cambiando a 100");
 			cantRow = 100;
 		}
-		if (getDestSqlDialect() == SqlDialect.SQLSERVER && cantRow > 1000) {
+		if (writerSqlDialect == SqlDialect.SQLSERVER && cantRow > 1000) {
 			cantRow = 999;
 		}
+
+		Long total = -1L;
+		Long cur = 0L;
+
+		Statement stmt = this.conn.createStatement(ResultSet.TYPE_FORWARD_ONLY,
+				ResultSet.CONCUR_READ_ONLY);
+		stmt.setFetchSize(100);
+		ResultSet rs = stmt
+				.executeQuery("SELECT COUNT(*) AS cant FROM "
+						+ formatSourceTableName(schemaName, tableName));
 
 		if (rs.next()) {
 			total = rs.getLong("cant");
@@ -738,13 +755,12 @@ public class Backup implements Runnable {
 		rs.close();
 		stmt.close();
 
-		Logger.getLogger(Backup.class.getName()).log(Level.INFO,
-				"Generando insercion de datos de tabla "
-						+ formatDestTableName(schemaName, tableName)
-						+ ", Tomando de a "
-						+ cantRow + " registros de un total de " + total);
+		LOG.info("Generando insercion de datos de tabla "
+				+ formatDestTableName(schemaName, tableName)
+				+ ", Tomando de a "
+				+ cantRow + " registros de un total de " + total);
 
-		stmt = this.sourceConn.createStatement(ResultSet.TYPE_FORWARD_ONLY,
+		stmt = this.conn.createStatement(ResultSet.TYPE_FORWARD_ONLY,
 				ResultSet.CONCUR_READ_ONLY);
 		stmt.setFetchSize(cantRow);
 
@@ -755,17 +771,15 @@ public class Backup implements Runnable {
 		String sqlSelect =
 				"SELECT " + sourceColumns + " FROM " + formatSourceTableName(schemaName, tableName);
 
-		Logger.getLogger(Backup.class.getName()).log(Level.INFO,
-				"Obteniendo datos con\n" + sqlSelect);
+		LOG.info("Obteniendo datos con\n" + sqlSelect);
 
 		rs = stmt.executeQuery(sqlSelect);
 
 		while (rs.next()) {
 			cur++;
 			if (pos == 0) {
-				Logger.getLogger(Backup.class.getName()).log(Level.FINE,
-						"tabla " + formatDestTableName(schemaName, tableName) + " registro " + cur
-								+ " de " + total);
+				LOG.debug("tabla " + formatDestTableName(schemaName, tableName) + " registro " + cur
+						+ " de " + total);
 				enableIdentityInsert(schemaName, tableName);
 				write(";\nINSERT INTO " + formatDestTableName(schemaName, tableName));
 				write(" (" + columns + ") VALUES \n");
@@ -815,8 +829,7 @@ public class Backup implements Runnable {
 
 							}
 						} catch (IOException e) {
-							Logger.getLogger(getClass().getName()).log(Level.WARNING,
-									"No se pueden leer los datos de columna CLOB " + col);
+							LOG.warn("No se pueden leer los datos de columna CLOB " + col);
 						}
 						sb.append("'");
 						write(sb.toString());
@@ -836,7 +849,7 @@ public class Backup implements Runnable {
 							sb.append("'");
 							write(sb.toString());
 						} catch (IOException ex) {
-							java.util.logging.Logger.getLogger(Backup.class.getName())
+							java.util.logging.Logger.getLogger(DbReader.class.getName())
 									.log(java.util.logging.Level.SEVERE, "Error leyendo valor blob",
 											ex);
 						}
@@ -855,7 +868,7 @@ public class Backup implements Runnable {
 							sb.append("'");
 							write(sb.toString());
 						} catch (IOException ex) {
-							java.util.logging.Logger.getLogger(Backup.class.getName())
+							java.util.logging.Logger.getLogger(DbReader.class.getName())
 									.log(java.util.logging.Level.SEVERE, "Error leyendo valor clob",
 											ex);
 						}
@@ -864,18 +877,14 @@ public class Backup implements Runnable {
 						write("'" + sqlTimestampFormat.format((java.sql.Timestamp) val)
 								+ "'");
 					} else if (columnClassName.equals("java.sql.Time")) {
-						write("'" + sqlTimeFormat.format((java.sql.Date) val) + "'");
+						write("'" + sqlTimeFormat.format((java.sql.Time) val) + "'");
 					} else if (columnClassName.equals("java.sql.Date")) {
 						write("'" + sqlDateFormat.format((java.sql.Date) val) + "'");
 					} else if (val.getClass().equals(Boolean.class)) {
-						switch (getDestSqlDialect()) {
+						switch (writerSqlDialect) {
 							case SQLSERVER:
 								write(((boolean) val) ? "1" : "0");
 								break;
-							case HSQL:
-							case POSTGRES:
-							case H2:
-							case MYSQL:
 							default:
 								write(val.toString());
 								break;
@@ -889,7 +898,7 @@ public class Backup implements Runnable {
 								&& !val.getClass().equals(Double.class)
 								&& !val.getClass().equals(java.math.BigDecimal.class)
 								&& !val.getClass().equals(Short.class)) {
-							java.util.logging.Logger.getLogger(Backup.class.getName()).log(
+							java.util.logging.Logger.getLogger(DbReader.class.getName()).log(
 									java.util.logging.Level.WARNING,
 									"clase desconocida " + val.getClass().getName());
 						}
@@ -917,82 +926,50 @@ public class Backup implements Runnable {
 	}
 
 	private void write(String content) {
-		Logger.getLogger(Backup.class.getName()).log(Level.FINEST,
-				"Escribiendo " + content);
-		this.statementProcessor.addStatement(content);
-	}
-
-	public Connection getSourceConn() {
-		return this.sourceConn;
-	}
-
-	public void setSourceConn(Connection connection) {
-		try {
-			connection.setAutoCommit(false);
-		} catch (SQLException ex) {
-			Logger.getLogger(Backup.class.getName()).log(Level.SEVERE,
-					"Error al setear autocommit en off", ex);
-		}
-		this.sourceConn = connection;
+		this.writer.addStatement(content);
 	}
 
 	private String formatSourceTableName(String schemaName, String tableName) {
-		return formatTableName(getSourceSqlDialect(), schemaName, tableName);
+		return formatTableName(readerSqlDialect, schemaName, tableName, false);
 	}
 
 	private String formatDestTableName(String schemaName, String tableName) {
-		return formatTableName(getDestSqlDialect(), schemaName, tableName);
+		return formatTableName(writerSqlDialect, schemaName, tableName, lowerNames);
 	}
 
-	private String formatTableName(SqlDialect dialect, String schemaName, String tableName) {
+	private static String formatTableName(SqlDialect dialect, String schemaName, String tableName,
+			boolean lowerNames) {
 		String ret = "";
 
+
 		if (schemaName != null && !schemaName.equalsIgnoreCase("public")) {
-			ret = switch (dialect) {
-				case POSTGRES, HSQL, H2 -> schemaName + ".";
-				case SQLSERVER -> "[" + schemaName + "]";
-				default -> "";
+			ret = formatName(dialect, schemaName, lowerNames) + switch (dialect) {
+				case SQLSERVER -> "";
+				default -> ".";
 			};
 		}
 
-		ret += switch (dialect) {
-			case MYSQL -> "`" + tableName + "`";
-			case SQLSERVER -> "[" + tableName + "]";
-			default -> tableName;
-		};
+		ret += formatName(dialect, tableName, lowerNames);
 
 		return ret;
 	}
 
 	private String formatSrcName(String columnName) {
-		return formatName(getSourceSqlDialect(), columnName);
+		return formatName(readerSqlDialect, columnName, false);
 	}
 
-	private String formatDstName(String columnName) {
-		return formatName(getDestSqlDialect(), columnName);
+	private String formatDstName(String name) {
+		return formatName(writerSqlDialect, name, lowerNames);
 	}
 
-	private String formatName(SqlDialect dialect, String columnName) {
-
-		return switch (dialect) {
-			case MYSQL -> "`" + columnName + "`";
-			case HSQL, POSTGRES, H2 -> columnName;
-			case SQLSERVER -> "[" + columnName + "]";
-		};
-	}
-
-	public SqlDialect getSourceSqlDialect() {
-		return sourceSqlDialect;
-	}
-
-	public SqlDialect getDestSqlDialect() {
-		if (destSqlDialect == null) {
-			destSqlDialect = SqlDialect.find(getSourceConn().getClass().getName());
+	private static String formatName(SqlDialect dialect, String name, boolean lowerNames) {
+		if (lowerNames) {
+			name = name.toLowerCase();
 		}
-		return destSqlDialect;
-	}
-
-	public void setDestSqlDialect(SqlDialect sqlDialect) {
-		this.destSqlDialect = sqlDialect;
+		return switch (dialect) {
+			case MYSQL, MARIADB -> "`" + name + "`";
+			case HSQL, POSTGRE, H2 -> name;
+			case SQLSERVER -> "[" + name + "]";
+		};
 	}
 }

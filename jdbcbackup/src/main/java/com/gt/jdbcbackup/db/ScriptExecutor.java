@@ -107,7 +107,6 @@ public class ScriptExecutor {
 			System.out.println("Ejecutando: " + statement);
 			pstmt.execute();
 		}
-
 	}
 
 	public String getFileName() {

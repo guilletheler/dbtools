@@ -1,49 +1,102 @@
 package com.gt.jdbcutils.components;
 
-import java.sql.Connection;
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public enum SqlDialect {
-	POSTGRES, MYSQL, HSQL, H2, SQLSERVER;
 
-	public static SqlDialect find(Class<? extends Connection> connClass) {
-		return find(connClass.getName());
+
+	/**
+	 * 
+	 */
+	POSTGRE("org.postgresql.Driver"),
+	/**
+	 * 
+	 */
+	MYSQL("com.mysql.jdbc.Driver"),
+	/**
+	 * 
+	 */
+	MARIADB("org.mariadb.jdbc.Driver"),
+	/**
+	 * 
+	 */
+	HSQL("org.hsqldb.jdbc.JDBCDriver"),
+	/**
+	 * 
+	 */
+	H2("org.h2.Driver"),
+	/**
+	 * 
+	 */
+	SQLSERVER("com.microsoft.sqlserver.jdbc.SQLServerDriver");
+
+	private static final Logger LOG = LoggerFactory.getLogger(SqlDialect.class);
+
+	private String driverClassName;
+
+	private SqlDialect(String driverClassName) {
+		this.driverClassName = driverClassName;
 	}
 
-	public static SqlDialect find(String str) {
+	public String getDriverClassName() {
+		return driverClassName;
+	}
 
-		if (str == null) {
-			return null;
+	public void loadDriverClass() throws ClassNotFoundException {
+		Class.forName(driverClassName);
+	}
+
+	private SqlDialect() {}
+
+	public static SqlDialect fromDriver(String driver) {
+		for (var dialect : values()) {
+			if (dialect.getDriverClassName().equals(driver)) {
+				return dialect;
+			}
 		}
+		return null;
+	}
 
-		SqlDialect ret = null;
-
-		if (str.toLowerCase().startsWith("postgre")
-				|| str.equals("org.postgresql.Driver")
-				|| str.equals("org.postgresql.jdbc.PgConnection")) {
-			ret = POSTGRES;
-		} else if (str.toLowerCase().startsWith("mysql")
-				|| str.equals("org.mariadb.jdbc.MariaDbConnection")
-				|| str.equals("com.mysql.jdbc.Driver")) {
-			ret = MYSQL;
-		} else if (str.toLowerCase().startsWith("maria")) {
-			ret = MYSQL;
-		} else if (str.toLowerCase().startsWith("hsql")
-				|| str.equals("org.hsqldb.jdbc.JDBCConnection")) {
-			ret = HSQL;
-		} else if (str.toLowerCase().startsWith("sqls")
-				|| str.equals("com.microsoft.sqlserver.jdbc.SQLServerConnection")
-				|| str.equals("com.microsoft.sqlserver.jdbc.SQLServerDriver")) {
-			ret = SQLSERVER;
-		} else if (str.toLowerCase().startsWith("h2")
-				|| str.equals("org.h2.Driver")) {
-			ret = H2;
-		} else {
-			Logger.getLogger(SqlDialect.class.getName()).log(Level.WARNING,
-					"no se encontró dialecto sql para '" + str + "'");
+	public static SqlDialect fromName(String name) {
+		for (var dialect : values()) {
+			if (dialect.name().equalsIgnoreCase(name)) {
+				return dialect;
+			}
 		}
+		return null;
+	}
 
-		return ret;
+	public static SqlDialect fromConnection(String str) {
+
+		return switch (str) {
+			case "org.postgresql.jdbc.PgConnection" -> POSTGRE;
+			case "org.mariadb.jdbc.MariaDbConnection" -> MYSQL;
+			case "com.mysql.cj.jdbc.JdbcConnection" -> MYSQL;
+			case "org.hsqldb.jdbc.JDBCConnection" -> HSQL;
+			case "org.h2.jdbc.JdbcConnection" -> H2;
+			case "com.microsoft.sqlserver.jdbc.SQLServerConnection" -> SQLSERVER;
+			default -> {
+				LOG.warn("Connection class " + str + " not supported");
+				yield null;
+			}
+		};
+	}
+
+	public static SqlDialect fromJdbcUrl(String jdbc) {
+		if (jdbc.startsWith("jdbc:postgresql")) {
+			return POSTGRE;
+		} else if (jdbc.startsWith("jdbc:mysql")) {
+			return MYSQL;
+		} else if (jdbc.startsWith("jdbc:mariadb")) {
+			return MARIADB;
+		} else if (jdbc.startsWith("jdbc:hsqldb")) {
+			return HSQL;
+		} else if (jdbc.startsWith("jdbc:h2")) {
+			return H2;
+		} else if (jdbc.startsWith("jdbc:sqlserver")) {
+			return SQLSERVER;
+		}
+		return null;
 	}
 }

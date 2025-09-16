@@ -99,133 +99,133 @@ public class DialectSyntaxHelper {
 		sb.append(" ");
 
 		switch (column.getDataType()) {
-		case Types.CHAR:
-		case Types.VARCHAR:
-		case Types.LONGVARCHAR:
-			addVarcharDefinition(sb, column, dialect);
-			break;
+			case Types.CHAR:
+			case Types.VARCHAR:
+			case Types.LONGVARCHAR:
+				addVarcharDefinition(sb, column, dialect);
+				break;
 
-		case Types.NUMERIC:
-		case Types.DECIMAL:
-			sb.append("NUMERIC");
-			sb.append("(");
-			sb.append(column.getLargo().toString());
-			if (Optional.ofNullable(column.getDecimalDigits()).orElse(0) > 0) {
-				sb.append(",");
-				sb.append(column.getDecimalDigits().toString());
-			}
-			sb.append(")");
-			break;
+			case Types.NUMERIC:
+			case Types.DECIMAL:
+				sb.append("NUMERIC");
+				sb.append("(");
+				sb.append(column.getLargo().toString());
+				if (Optional.ofNullable(column.getDecimalDigits()).orElse(0) > 0) {
+					sb.append(",");
+					sb.append(column.getDecimalDigits().toString());
+				}
+				sb.append(")");
+				break;
 
-		case Types.BIT:
-		case Types.BOOLEAN:
-			addBooleanDefinition(sb, column, dialect);
-			break;
+			case Types.BIT:
+			case Types.BOOLEAN:
+				addBooleanDefinition(sb, column, dialect);
+				break;
 
-		case Types.TINYINT:
-			sb.append("TINYINT");
-			break;
+			case Types.TINYINT:
+				sb.append("TINYINT");
+				break;
 
-		case Types.SMALLINT:
-			sb.append("SMALLINT");
-			break;
+			case Types.SMALLINT:
+				sb.append("SMALLINT");
+				break;
 
-		case Types.INTEGER:
-			sb.append("INTEGER");
-			break;
+			case Types.INTEGER:
+				sb.append("INTEGER");
+				break;
 
-		case Types.BIGINT:
-			sb.append("BIGINT");
-			break;
+			case Types.BIGINT:
+				sb.append("BIGINT");
+				break;
 
-		case Types.REAL:
-		case Types.FLOAT:
-			sb.append("FLOAT");
-			break;
+			case Types.REAL:
+			case Types.FLOAT:
+				sb.append("FLOAT");
+				break;
 
-		case Types.DOUBLE:
-			addDoubleDefinition(sb, column, dialect);
-			break;
+			case Types.DOUBLE:
+				addDoubleDefinition(sb, column, dialect);
+				break;
 
-		case Types.BINARY:
-		case Types.VARBINARY:
-		case Types.LONGVARBINARY:
-			addByteaDefinition(sb, column, dialect);
-			break;
+			case Types.BINARY:
+			case Types.VARBINARY:
+			case Types.LONGVARBINARY:
+				addByteaDefinition(sb, column, dialect);
+				break;
 
-		case Types.DATE:
-			sb.append("DATE");
-			break;
+			case Types.DATE:
+				sb.append("DATE");
+				break;
 
-		case Types.TIME:
-			sb.append("TIME");
-			break;
+			case Types.TIME:
+				sb.append("TIME");
+				break;
 
-		case Types.TIMESTAMP:
-			sb.append("TIMESTAMP WITHOUT TIME ZONE");
-			break;
+			case Types.TIMESTAMP:
+				sb.append("TIMESTAMP WITHOUT TIME ZONE");
+				break;
 		}
 
 		switch (dialect) {
-		case HSQL:
-			if (column.getDefaultValue() != null && !column.getDefaultValue().isEmpty()) {
-				sb.append(" DEFAULT '");
-				sb.append(column.getDefaultValue());
-				sb.append("'");
-			}
-			if (!column.isNullable()) {
-				sb.append(" NOT NULL");
-			}
-			break;
-		case POSTGRES:
-		case SQLSERVER:
-		case MYSQL:
-		default:
-			if (!column.isNullable()) {
-				sb.append(" NOT NULL");
-			}
-			if (column.getDefaultValue() != null && !column.getDefaultValue().isEmpty()) {
-				sb.append(" DEFAULT ");
+			case HSQL:
+				if (column.getDefaultValue() != null && !column.getDefaultValue().isEmpty()) {
+					sb.append(" DEFAULT '");
+					sb.append(column.getDefaultValue());
+					sb.append("'");
+				}
+				if (!column.isNullable()) {
+					sb.append(" NOT NULL");
+				}
+				break;
+			case POSTGRE:
+			case SQLSERVER:
+			case MYSQL:
+			default:
+				if (!column.isNullable()) {
+					sb.append(" NOT NULL");
+				}
+				if (column.getDefaultValue() != null && !column.getDefaultValue().isEmpty()) {
+					sb.append(" DEFAULT ");
 
-				if (column.getDataType() == Types.VARCHAR) {
-					if (!column.getDefaultValue().startsWith("'")) {
-						sb.append("'");
+					if (column.getDataType() == Types.VARCHAR) {
+						if (!column.getDefaultValue().startsWith("'")) {
+							sb.append("'");
+						}
+					}
+
+					sb.append(column.getDefaultValue());
+
+					if (column.getDataType() == Types.VARCHAR) {
+						if (!column.getDefaultValue().endsWith("'")) {
+							sb.append("'");
+						}
 					}
 				}
-
-				sb.append(column.getDefaultValue());
-
-				if (column.getDataType() == Types.VARCHAR) {
-					if (!column.getDefaultValue().endsWith("'")) {
-						sb.append("'");
-					}
-				}
-			}
-			break;
+				break;
 		}
 	}
 
 	private static void addByteaDefinition(StringBuilder sb, Column column, SqlDialect dialect) {
 		switch (dialect) {
-		case HSQL:
-			sb.append("BLOB");
-			break;
-		case MYSQL:
-			if (column.getLargo() < 256) {
-				sb.append("TINYBLOB");
-			} else if (column.getLargo() < 5536) {
+			case HSQL:
 				sb.append("BLOB");
-			} else if (column.getLargo() < 16777216) {
-				sb.append("MEDIUMBLOB");
-			} else {
-				sb.append("LONGBLOB");
-			}
-			break;
-		case POSTGRES:
-		case SQLSERVER:
-		default:
-			sb.append("BYTEA");
-			break;
+				break;
+			case MYSQL:
+				if (column.getLargo() < 256) {
+					sb.append("TINYBLOB");
+				} else if (column.getLargo() < 5536) {
+					sb.append("BLOB");
+				} else if (column.getLargo() < 16777216) {
+					sb.append("MEDIUMBLOB");
+				} else {
+					sb.append("LONGBLOB");
+				}
+				break;
+			case POSTGRE:
+			case SQLSERVER:
+			default:
+				sb.append("BYTEA");
+				break;
 		}
 	}
 
@@ -239,16 +239,16 @@ public class DialectSyntaxHelper {
 
 	private static void addDoubleDefinition(StringBuilder sb, Column column, SqlDialect dialect) {
 		switch (dialect) {
-		case HSQL:
-		case POSTGRES:
-			sb.append("DOUBLE PRECISION");
-			break;
-		case MYSQL:
-		case SQLSERVER:
-			sb.append("NUMERIC");
-			break;
-		default:
-			break;
+			case HSQL:
+			case POSTGRE:
+				sb.append("DOUBLE PRECISION");
+				break;
+			case MYSQL:
+			case SQLSERVER:
+				sb.append("NUMERIC");
+				break;
+			default:
+				break;
 
 		}
 	}
@@ -282,49 +282,50 @@ public class DialectSyntaxHelper {
 	public static Class<?> SQLToJavaClass(Column column) {
 
 		switch (column.getDataType()) {
-		case Types.BIGINT:
-			return Long.class;
-		case Types.LONGVARBINARY:
-			return byte[].class;
-		case Types.BINARY:
-			return byte[].class;
-		case Types.BOOLEAN:
-		case Types.BIT:
-			return Boolean.class;
-		case Types.CHAR:
-			return String.class;
-		case Types.DATE:
-			return java.util.Date.class;
-		case Types.TIMESTAMP:
-			return java.sql.Timestamp.class;
-		case Types.DECIMAL:
-			return java.math.BigDecimal.class;
-		case Types.DOUBLE:
-			return double.class;
-		case Types.INTEGER:
-			return Integer.class;
-		case Types.NCHAR:
-			return String.class;
-		case Types.LONGVARCHAR:
-			return String.class;
-		case Types.NUMERIC:
-			return java.math.BigDecimal.class;
-		case Types.VARCHAR:
-			return String.class;
-		case Types.NVARCHAR:
-			return String.class;
-		case Types.REAL:
-			return Float.class;
-		case Types.SMALLINT:
-			return Short.class;
-		case Types.TINYINT:
-			return Short.class;
-		case Types.VARBINARY:
-			return byte[].class;
+			case Types.BIGINT:
+				return Long.class;
+			case Types.LONGVARBINARY:
+				return byte[].class;
+			case Types.BINARY:
+				return byte[].class;
+			case Types.BOOLEAN:
+			case Types.BIT:
+				return Boolean.class;
+			case Types.CHAR:
+				return String.class;
+			case Types.DATE:
+				return java.util.Date.class;
+			case Types.TIMESTAMP:
+				return java.sql.Timestamp.class;
+			case Types.DECIMAL:
+				return java.math.BigDecimal.class;
+			case Types.DOUBLE:
+				return double.class;
+			case Types.INTEGER:
+				return Integer.class;
+			case Types.NCHAR:
+				return String.class;
+			case Types.LONGVARCHAR:
+				return String.class;
+			case Types.NUMERIC:
+				return java.math.BigDecimal.class;
+			case Types.VARCHAR:
+				return String.class;
+			case Types.NVARCHAR:
+				return String.class;
+			case Types.REAL:
+				return Float.class;
+			case Types.SMALLINT:
+				return Short.class;
+			case Types.TINYINT:
+				return Short.class;
+			case Types.VARBINARY:
+				return byte[].class;
 		}
-		
-		Logger.getLogger(DialectSyntaxHelper.class.getName()).log(Level.WARNING, "tipo no reconocido: " + column.getDataType());
-		
+
+		Logger.getLogger(DialectSyntaxHelper.class.getName()).log(Level.WARNING,
+				"tipo no reconocido: " + column.getDataType());
+
 		return Object.class;
 	}
 }

@@ -1,18 +1,19 @@
-package com.gt.jdbcbackup.db;
+package com.gt.jdbcbackup.db.writers;
 
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import com.gt.jdbcbackup.MainClass;
+import com.gt.jdbcutils.components.SqlDialect;
 
-public class ToZipStatementProcessor implements SqlStatementProcessor {
+public class ZipWriter implements JdbcBackupWriter {
 
     String fileName;
     FileOutputStream fos;
     ZipOutputStream zos;
 
-    public ToZipStatementProcessor(String fileName) {
+    public ZipWriter(String fileName) {
         this.fileName = fileName;
         start();
     }
@@ -54,9 +55,13 @@ public class ToZipStatementProcessor implements SqlStatementProcessor {
         } catch (IOException e) {
             java.util.logging.Logger.getLogger(MainClass.class.getName()).log(
                     java.util.logging.Level.SEVERE,
-                    "Error de entrada/salida", e);
+                    "Error cerrando zip", e);
 
         }
     }
 
+    @Override
+    public SqlDialect getDialect() {
+        return null;
+    }
 }
