@@ -76,3 +76,6 @@ buildNumber.properties
 
 **/*.log
 **/.attachpid*
+
+**/dist/
+**/target/

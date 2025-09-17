@@ -546,6 +546,10 @@ public class DbReader implements Runnable {
 	private String getTipoSQL(ResultSet rs) throws SQLException {
 		String tipoSQL = rs.getString("TYPE_NAME").toUpperCase();
 
+		if (readerSqlDialect == writerSqlDialect) {
+			return tipoSQL;
+		}
+
 		if (tipoSQL.equals("BOOLEAN") || tipoSQL.equals("BIT")) {
 			switch (writerSqlDialect) {
 				case SQLSERVER:
@@ -555,6 +559,11 @@ public class DbReader implements Runnable {
 					break;
 			}
 
+		} else if (tipoSQL.equals("TINYINT")) {
+			tipoSQL = switch (writerSqlDialect) {
+				case POSTGRE -> "SMALLINT";
+				default -> tipoSQL;
+			};
 		} else if (tipoSQL.equals("TIMESTAMP")) {
 			switch (writerSqlDialect) {
 				case SQLSERVER:
